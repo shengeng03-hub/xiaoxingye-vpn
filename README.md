@@ -8,8 +8,8 @@
 - **扫码添加**：扫描节点二维码（vmess / vless / trojan / ss 链接）直接添加；
   扫到 http(s) 链接则当作订阅拉取。
 - **粘贴链接添加**：粘贴单个节点链接，或多行链接批量添加。
-- **订阅链接添加**：粘贴机场订阅 URL，拉取并解析全部节点（支持 base64 与明文订阅）；
-  之后可一键「更新订阅」。
+- **订阅链接添加**：粘贴机场订阅 URL，拉取并解析全部节点（支持明文链接、base64 链接
+  与 Clash / Clash.Meta YAML 订阅）；之后可一键「更新订阅」。
 - **协议**：VMess、VLESS、Trojan、Shadowsocks；
   传输 tcp / ws / grpc / httpupgrade / xhttp / h2 / kcp / quic；
   安全层 none / tls / reality（含 sni、fp、pbk、sid、spx、flow、alpn 等常见参数）。
@@ -38,20 +38,24 @@
 
 ## 版本说明
 
+- **v1.2**：新增 Clash / Clash.Meta YAML 订阅支持（解析 `proxies:` 列表，块式与流式
+  都支持，含 base64 包裹的 YAML），并改为依次尝试三种 User-Agent 拉取
+  （XiaoxingyeVPN、v2rayN、ClashMetaForAndroid），任一解析成功即返回，兼容按 UA
+  返回不同格式的机场面板；防崩特性（流式限长、gzip、Throwable 捕获）全部保留。
 - **v1.1**：修复真机上「拉订阅时闪退」并全面防崩。订阅读取改为流式限长（8MB 上限）、
-  支持 gzip 响应；Clash YAML 订阅会给出明确提示而非笼统失败；拉取/解析/保存全链路
+  支持 gzip 响应；拉取/解析/保存全链路
   改为捕获 Throwable 并以提示代替崩溃；新增崩溃日志捕获，下次启动会在界面上显示
   上次崩溃堆栈并可一键复制；VPN 启动失败也改为捕获 Throwable 并记录错误。
 - **v1.0**：首版，扫码/粘贴链接/订阅添加节点，Xray 内核全局代理。
 
 ## 已知限制
 
-- **真机连接效果仍在验证中**：v1.0 已在真机安装运行并复现拉订阅闪退，v1.1 针对性修复后
-  仍需真机回归（拉订阅、连接、扫码）。代码按 AndroidLibXrayLite 当前 API 编写
+- **真机连接效果仍在验证中**：v1.0 已在真机安装运行并复现拉订阅闪退，v1.1 针对性修复、
+  v1.2 增加 Clash YAML 支持后仍需真机回归（拉订阅、连接、扫码）。代码按 AndroidLibXrayLite 当前 API 编写
   （`startLoop(config, tunFd)`、回调返回 Long），CI 构建如遇内核 API 变动需按报错微调。
 - 全局代理模式：暂无分应用代理、无绕过大陆/局域网分流规则（不依赖 geo 数据文件，换取稳定）。
-- 订阅只解析 vmess/vless/trojan/ss 链接格式；Clash YAML 订阅、ss 插件（plugin）参数、
-  hysteria2/tuic 等协议暂不支持。
+- 订阅只解析 vmess/vless/trojan/ss 节点（链接格式与 Clash YAML 均可）；ss 插件（plugin）
+  参数、hysteria2/tuic 等协议暂不支持，带 plugin 的 ss 节点会被跳过。
 - 节点兼容性取决于机场参数是否在上述支持范围内；个别魔改参数可能连不上。
 - IPv6 流量未接管（TUN 只配 IPv4 路由），在纯 IPv6 网络下可能直连或不可用。
 - debug 版 APK 未做混淆与正式签名，仅供自用；不要把含节点的订阅链接分享给他人。
