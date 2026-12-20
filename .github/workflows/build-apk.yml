@@ -1,0 +1,53 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Download libv2ray.aar (Xray core)
+        run: |
+          mkdir -p app/libs
+          TAG=$(curl -s https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/latest \
+            | grep '"tag_name"' | head -1 | cut -d '"' -f 4)
+          echo "AndroidLibXrayLite tag: $TAG"
+          if [ -z "$TAG" ]; then echo "Failed to resolve latest tag"; exit 1; fi
+          curl -L --fail -o app/libs/libv2ray.aar \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/${TAG}/libv2ray.aar"
+          ls -lh app/libs/libv2ray.aar
+          SIZE=$(stat -c%s app/libs/libv2ray.aar)
+          if [ "$SIZE" -lt 1000000 ]; then echo "libv2ray.aar too small, download failed"; exit 1; fi
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: XiaoxingyeVPN-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
