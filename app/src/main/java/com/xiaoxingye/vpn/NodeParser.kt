@@ -21,7 +21,7 @@ object NodeParser {
                 s.startsWith("ss://", true) -> parseSs(s)
                 else -> null
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             null
         }
     }
@@ -29,10 +29,19 @@ object NodeParser {
     /** Parse many lines (subscription body already decoded). */
     fun parseMany(text: String): List<Node> {
         val out = mutableListOf<Node>()
-        for (line in text.lines()) {
-            val t = line.trim()
-            if (t.isEmpty()) continue
-            parse(t)?.let { out.add(it) }
+        try {
+            for (line in text.lines()) {
+                if (out.size >= 5000) break
+                val t = line.trim()
+                if (t.isEmpty() || t.length > 16384) continue
+                try {
+                    parse(t)?.let { out.add(it) }
+                } catch (t2: Throwable) {
+                    // skip malformed line, keep parsing the rest
+                }
+            }
+        } catch (t: Throwable) {
+            // return whatever parsed so far
         }
         return out
     }
@@ -45,14 +54,14 @@ object NodeParser {
         t += "=".repeat(pad)
         return try {
             String(Base64.decode(t, Base64.DEFAULT), Charsets.UTF_8)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             null
         }
     }
 
     private fun urlDecode(s: String): String = try {
         URLDecoder.decode(s, "UTF-8")
-    } catch (e: Exception) {
+    } catch (t: Throwable) {
         s
     }
 

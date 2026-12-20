@@ -98,9 +98,9 @@ class XyVpnService : VpnService() {
             lastError = null
             notifyStateChanged()
             Log.i(TAG, "VPN started, node=$nodeName, core=${safeCoreVersion()}")
-        } catch (e: Exception) {
-            Log.e(TAG, "start VPN failed", e)
-            lastError = e.message ?: e.toString()
+        } catch (t: Throwable) {
+            Log.e(TAG, "start VPN failed", t)
+            lastError = t.message ?: t.toString()
             isRunning = false
             runningNodeName = null
             stopCoreOnly()
@@ -112,21 +112,21 @@ class XyVpnService : VpnService() {
 
     private fun safeCoreVersion(): String = try {
         Libv2ray.checkVersionX()
-    } catch (e: Exception) {
+    } catch (t: Throwable) {
         "unknown"
     }
 
     private fun stopCoreOnly() {
         try {
             controller?.stopLoop()
-        } catch (e: Exception) {
-            Log.w(TAG, "stopLoop failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "stopLoop failed", t)
         }
         controller = null
         try {
             tunInterface?.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "close tun failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "close tun failed", t)
         }
         tunInterface = null
     }

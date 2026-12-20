@@ -48,7 +48,7 @@ object Store {
             for (i in 0 until arr.length()) {
                 list.add(Node.fromJson(arr.getJSONObject(i)))
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             // corrupted store: start empty
         }
         return list

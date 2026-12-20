@@ -20,6 +20,12 @@ import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.zxing.integration.android.IntentIntegrator
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -39,6 +45,7 @@ class MainActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashHandler()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
@@ -86,7 +93,69 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
         }
 
+        showCrashLogIfAny()
         updateStatus()
+    }
+
+    // ---------- crash log ----------
+
+    private fun crashFile(): File = File(filesDir, "crash.log")
+
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val f = crashFile()
+                if (f.length() > 256 * 1024) f.writeText("") // keep the log bounded
+                f.appendText("==== $ts thread=${thread.name} ====\n$sw\n")
+            } catch (t: Throwable) {
+                // never let logging crash the crash handler
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }
+    }
+
+    private fun showCrashLogIfAny() {
+        try {
+            val f = crashFile()
+            if (!f.exists() || f.length() == 0L) return
+            val text = f.readText()
+            val last = text.substringAfterLast("==== ").let { "==== $it" }
+            val preview = last.lines().take(12).joinToString("\n")
+            val box = findViewById<View>(R.id.crashBox)
+            val tv = findViewById<TextView>(R.id.tvCrash)
+            tv.text = "上次崩溃日志（发给开发者可定位问题）：\n$preview"
+            box.visibility = View.VISIBLE
+            findViewById<Button>(R.id.btnCopyCrash).setOnClickListener {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    cm.setPrimaryClip(
+                        android.content.ClipData.newPlainText("crash", text)
+                    )
+                    toast("崩溃日志已复制")
+                } catch (t: Throwable) {
+                    toast("复制失败：${t.message}")
+                }
+            }
+            findViewById<Button>(R.id.btnClearCrash).setOnClickListener {
+                try {
+                    f.delete()
+                } catch (t: Throwable) {
+                    // ignore
+                }
+                box.visibility = View.GONE
+            }
+        } catch (t: Throwable) {
+            // crash-log UI must never crash startup
+        }
     }
 
     override fun onResume() {
@@ -105,7 +174,7 @@ class MainActivity : Activity() {
         super.onPause()
         try {
             unregisterReceiver(stateReceiver)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             // already unregistered
         }
     }
@@ -134,8 +203,8 @@ class MainActivity : Activity() {
     private fun startVpn(node: Node) {
         val config = try {
             XrayConfig.build(node)
-        } catch (e: Exception) {
-            toast("生成配置失败：${e.message}")
+        } catch (t: Throwable) {
+            toast("生成配置失败：${t.message ?: t.javaClass.simpleName}")
             return
         }
         val intent = Intent(this, XyVpnService::class.java)
@@ -227,13 +296,19 @@ class MainActivity : Activity() {
             try {
                 val fetched = Subscription.fetch(url)
                 runOnUiThread {
-                    addNodes(fetched, replaceAll = true)
-                    toast("订阅更新成功，共 ${fetched.size} 个节点")
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    try {
+                        addNodes(fetched, replaceAll = true)
+                        toast("订阅更新成功，共 ${fetched.size} 个节点")
+                    } catch (t: Throwable) {
+                        toast("保存节点失败：${t.message ?: t.javaClass.simpleName}")
+                    }
                     updateStatus()
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 runOnUiThread {
-                    toast("订阅拉取失败：${e.message}")
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    toast("订阅拉取失败：${t.message ?: t.javaClass.simpleName}")
                     updateStatus()
                 }
             }
@@ -241,23 +316,31 @@ class MainActivity : Activity() {
     }
 
     private fun addNodes(newNodes: List<Node>, replaceAll: Boolean) {
-        if (replaceAll) {
-            nodes.clear()
-            nodes.addAll(newNodes)
-            selectedIndex = if (nodes.isEmpty()) -1 else 0
-        } else {
-            val existingLinks = nodes.map { it.rawLink }.toHashSet()
-            for (n in newNodes) {
-                if (n.rawLink !in existingLinks) nodes.add(n)
+        try {
+            if (replaceAll) {
+                nodes.clear()
+                nodes.addAll(newNodes)
+                selectedIndex = if (nodes.isEmpty()) -1 else 0
+            } else {
+                val existingLinks = nodes.map { it.rawLink }.toHashSet()
+                for (n in newNodes) {
+                    if (n.rawLink !in existingLinks) nodes.add(n)
+                }
+                if (selectedIndex !in nodes.indices && nodes.isNotEmpty()) {
+                    selectedIndex = nodes.size - 1
+                }
             }
-            if (selectedIndex !in nodes.indices && nodes.isNotEmpty()) {
-                selectedIndex = nodes.size - 1
+            try {
+                Store.saveNodes(this, nodes)
+                Store.saveSelected(this, selectedIndex)
+            } catch (t: Throwable) {
+                toast("保存节点失败：${t.message ?: t.javaClass.simpleName}")
             }
+            adapter.notifyDataSetChanged()
+            updateStatus()
+        } catch (t: Throwable) {
+            toast("添加节点失败：${t.message ?: t.javaClass.simpleName}")
         }
-        Store.saveNodes(this, nodes)
-        Store.saveSelected(this, selectedIndex)
-        adapter.notifyDataSetChanged()
-        updateStatus()
     }
 
     private fun confirmDelete() {
@@ -380,8 +463,9 @@ class MainActivity : Activity() {
         ArrayAdapter<Node>(this, android.R.layout.simple_list_item_2, nodes) {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val node = nodes.getOrNull(position)
+                ?: return convertView ?: View(this@MainActivity)
             val view = super.getView(position, convertView, parent)
-            val node = nodes[position]
             val title = view.findViewById<TextView>(android.R.id.text1)
             val sub = view.findViewById<TextView>(android.R.id.text2)
             val mark = if (position == selectedIndex) "● " else "○ "
