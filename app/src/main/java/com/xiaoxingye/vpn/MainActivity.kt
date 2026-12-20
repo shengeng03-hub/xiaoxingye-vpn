@@ -1,0 +1,406 @@
+package com.xiaoxingye.vpn
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.TextView
+import android.widget.Toast
+import com.google.zxing.integration.android.IntentIntegrator
+import kotlin.concurrent.thread
+
+class MainActivity : Activity() {
+
+    private lateinit var tvStatus: TextView
+    private lateinit var btnConnect: Button
+    private lateinit var listNodes: ListView
+
+    private val nodes = mutableListOf<Node>()
+    private var selectedIndex: Int = -1
+    private lateinit var adapter: NodeAdapter
+
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            updateStatus()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        tvStatus = findViewById(R.id.tvStatus)
+        btnConnect = findViewById(R.id.btnConnect)
+        listNodes = findViewById(R.id.listNodes)
+
+        nodes.addAll(Store.loadNodes(this))
+        selectedIndex = Store.loadSelected(this)
+        if (selectedIndex !in nodes.indices) selectedIndex = if (nodes.isEmpty()) -1 else 0
+
+        adapter = NodeAdapter()
+        listNodes.adapter = adapter
+        listNodes.setOnItemClickListener { _, _, position, _ ->
+            selectedIndex = position
+            Store.saveSelected(this, position)
+            adapter.notifyDataSetChanged()
+            updateStatus()
+        }
+        listNodes.setOnItemLongClickListener { _, _, position, _ ->
+            selectedIndex = position
+            confirmDelete()
+            true
+        }
+
+        btnConnect.setOnClickListener { onConnectClicked() }
+        findViewById<Button>(R.id.btnScan).setOnClickListener { startScan() }
+        findViewById<Button>(R.id.btnPaste).setOnClickListener { showPasteDialog() }
+        findViewById<Button>(R.id.btnSub).setOnClickListener { showSubDialog() }
+        findViewById<Button>(R.id.btnUpdateSub).setOnClickListener {
+            val url = Store.loadSubUrl(this)
+            if (url.isEmpty()) {
+                toast("还没有保存订阅链接，先点「订阅链接」添加")
+            } else {
+                fetchSubscription(url)
+            }
+        }
+        findViewById<Button>(R.id.btnDelete).setOnClickListener { confirmDelete() }
+        findViewById<Button>(R.id.btnClear).setOnClickListener { confirmClear() }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+        }
+
+        updateStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter(XyVpnService.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(stateReceiver, filter)
+        }
+        updateStatus()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try {
+            unregisterReceiver(stateReceiver)
+        } catch (e: Exception) {
+            // already unregistered
+        }
+    }
+
+    // ---------- connect / disconnect ----------
+
+    private fun onConnectClicked() {
+        if (XyVpnService.isRunning) {
+            startService(Intent(this, XyVpnService::class.java).setAction(XyVpnService.ACTION_STOP))
+            tvStatus.text = "正在断开…"
+            return
+        }
+        val node = nodes.getOrNull(selectedIndex)
+        if (node == null) {
+            toast("先添加并选中一个节点")
+            return
+        }
+        val prepare = VpnService.prepare(this)
+        if (prepare != null) {
+            startActivityForResult(prepare, REQ_VPN)
+        } else {
+            startVpn(node)
+        }
+    }
+
+    private fun startVpn(node: Node) {
+        val config = try {
+            XrayConfig.build(node)
+        } catch (e: Exception) {
+            toast("生成配置失败：${e.message}")
+            return
+        }
+        val intent = Intent(this, XyVpnService::class.java)
+            .putExtra(XyVpnService.EXTRA_CONFIG, config)
+            .putExtra(XyVpnService.EXTRA_NODE_NAME, node.name)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+        tvStatus.text = "正在连接 ${node.name}…"
+    }
+
+    // ---------- add nodes ----------
+
+    private fun startScan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
+            return
+        }
+        launchScanner()
+    }
+
+    private fun launchScanner() {
+        IntentIntegrator(this)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("扫描节点或订阅二维码")
+            .setBeepEnabled(false)
+            .setOrientationLocked(true)
+            .initiateScan()
+    }
+
+    private fun showPasteDialog() {
+        val input = EditText(this).apply {
+            hint = "vmess:// / vless:// / trojan:// / ss://"
+            setSingleLine(false)
+            minLines = 3
+        }
+        AlertDialog.Builder(this)
+            .setTitle("粘贴节点链接")
+            .setMessage("支持单个节点链接，也可以粘贴多行（每行一个）")
+            .setView(input)
+            .setPositiveButton("添加") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isEmpty()) return@setPositiveButton
+                if (text.startsWith("http://", true) || text.startsWith("https://", true)) {
+                    Store.saveSubUrl(this, text)
+                    fetchSubscription(text)
+                } else {
+                    val parsed = NodeParser.parseMany(text)
+                    if (parsed.isEmpty()) {
+                        toast("没有识别到节点链接")
+                    } else {
+                        addNodes(parsed, replaceAll = false)
+                        toast("已添加 ${parsed.size} 个节点")
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showSubDialog() {
+        val input = EditText(this).apply {
+            hint = "https://… 机场订阅链接"
+            setText(Store.loadSubUrl(this@MainActivity))
+            setSingleLine(false)
+            minLines = 2
+        }
+        AlertDialog.Builder(this)
+            .setTitle("订阅链接")
+            .setMessage("粘贴机场订阅 URL，拉取后会替换当前节点列表")
+            .setView(input)
+            .setPositiveButton("拉取订阅") { _, _ ->
+                val url = input.text.toString().trim()
+                if (url.isEmpty()) return@setPositiveButton
+                Store.saveSubUrl(this, url)
+                fetchSubscription(url)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun fetchSubscription(url: String) {
+        tvStatus.text = "正在拉取订阅…"
+        thread(name = "sub-fetch") {
+            try {
+                val fetched = Subscription.fetch(url)
+                runOnUiThread {
+                    addNodes(fetched, replaceAll = true)
+                    toast("订阅更新成功，共 ${fetched.size} 个节点")
+                    updateStatus()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    toast("订阅拉取失败：${e.message}")
+                    updateStatus()
+                }
+            }
+        }
+    }
+
+    private fun addNodes(newNodes: List<Node>, replaceAll: Boolean) {
+        if (replaceAll) {
+            nodes.clear()
+            nodes.addAll(newNodes)
+            selectedIndex = if (nodes.isEmpty()) -1 else 0
+        } else {
+            val existingLinks = nodes.map { it.rawLink }.toHashSet()
+            for (n in newNodes) {
+                if (n.rawLink !in existingLinks) nodes.add(n)
+            }
+            if (selectedIndex !in nodes.indices && nodes.isNotEmpty()) {
+                selectedIndex = nodes.size - 1
+            }
+        }
+        Store.saveNodes(this, nodes)
+        Store.saveSelected(this, selectedIndex)
+        adapter.notifyDataSetChanged()
+        updateStatus()
+    }
+
+    private fun confirmDelete() {
+        val node = nodes.getOrNull(selectedIndex)
+        if (node == null) {
+            toast("没有选中的节点")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("删除节点")
+            .setMessage("删除「${node.name}」？")
+            .setPositiveButton("删除") { _, _ ->
+                nodes.removeAt(selectedIndex)
+                if (selectedIndex >= nodes.size) selectedIndex = nodes.size - 1
+                Store.saveNodes(this, nodes)
+                Store.saveSelected(this, selectedIndex)
+                adapter.notifyDataSetChanged()
+                updateStatus()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun confirmClear() {
+        if (nodes.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("清空节点")
+            .setMessage("删除全部 ${nodes.size} 个节点？")
+            .setPositiveButton("清空") { _, _ ->
+                nodes.clear()
+                selectedIndex = -1
+                Store.saveNodes(this, nodes)
+                Store.saveSelected(this, -1)
+                adapter.notifyDataSetChanged()
+                updateStatus()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    // ---------- results ----------
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VPN) {
+            if (resultCode == RESULT_OK) {
+                nodes.getOrNull(selectedIndex)?.let { startVpn(it) }
+            } else {
+                toast("未授权 VPN，无法连接")
+            }
+            return
+        }
+        val scan = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (scan != null) {
+            val content = scan.contents?.trim()
+            if (content.isNullOrEmpty()) {
+                toast("已取消扫码")
+                return
+            }
+            when {
+                content.startsWith("http://", true) ||
+                    content.startsWith("https://", true) -> {
+                    Store.saveSubUrl(this, content)
+                    fetchSubscription(content)
+                }
+                else -> {
+                    val node = NodeParser.parse(content)
+                    if (node == null) {
+                        toast("二维码内容不是可识别的节点链接")
+                    } else {
+                        addNodes(listOf(node), replaceAll = false)
+                        selectedIndex = nodes.indexOfLast { it.rawLink == node.rawLink }
+                        Store.saveSelected(this, selectedIndex)
+                        adapter.notifyDataSetChanged()
+                        toast("已添加节点：${node.name}")
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CAMERA) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                launchScanner()
+            } else {
+                toast("需要相机权限才能扫码")
+            }
+        }
+    }
+
+    // ---------- UI helpers ----------
+
+    private fun updateStatus() {
+        val running = XyVpnService.isRunning
+        btnConnect.text = if (running) "断开" else "连接"
+        tvStatus.text = when {
+            running -> "已连接：${XyVpnService.runningNodeName ?: ""}"
+            XyVpnService.lastError != null -> "连接失败：${XyVpnService.lastError}"
+            nodes.isEmpty() -> "未连接 · 还没有节点，扫码或粘贴订阅链接添加"
+            else -> {
+                val sel = nodes.getOrNull(selectedIndex)
+                if (sel != null) "未连接 · 已选 ${sel.name}" else "未连接 · 共 ${nodes.size} 个节点"
+            }
+        }
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
+    private inner class NodeAdapter :
+        ArrayAdapter<Node>(this, android.R.layout.simple_list_item_2, nodes) {
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val view = super.getView(position, convertView, parent)
+            val node = nodes[position]
+            val title = view.findViewById<TextView>(android.R.id.text1)
+            val sub = view.findViewById<TextView>(android.R.id.text2)
+            val mark = if (position == selectedIndex) "● " else "○ "
+            title.text = mark + node.name
+            title.setTextColor(0xFFFFFFFF.toInt())
+            title.textSize = 16f
+            sub.text = "${node.protocol} · ${node.address}:${node.port}"
+            sub.setTextColor(0xFF9A9AB0.toInt())
+            sub.textSize = 13f
+            view.setBackgroundColor(
+                if (position == selectedIndex) 0xFF2A2A44.toInt() else 0x00000000
+            )
+            return view
+        }
+    }
+
+    companion object {
+        private const val REQ_VPN = 100
+        private const val REQ_CAMERA = 101
+        private const val REQ_NOTIFY = 102
+    }
+}

@@ -1,0 +1,81 @@
+package com.xiaoxingye.vpn
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One proxy node parsed from a share link. outboundJson is a ready Xray outbound object. */
+data class Node(
+    val name: String,
+    val protocol: String,
+    val address: String,
+    val port: Int,
+    val rawLink: String,
+    val outboundJson: String
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("name", name)
+        .put("protocol", protocol)
+        .put("address", address)
+        .put("port", port)
+        .put("rawLink", rawLink)
+        .put("outboundJson", outboundJson)
+
+    companion object {
+        fun fromJson(o: JSONObject): Node = Node(
+            name = o.optString("name", "节点"),
+            protocol = o.optString("protocol", ""),
+            address = o.optString("address", ""),
+            port = o.optInt("port", 0),
+            rawLink = o.optString("rawLink", ""),
+            outboundJson = o.optString("outboundJson", "")
+        )
+    }
+}
+
+/** Local persistence in SharedPreferences. */
+object Store {
+    private const val PREF = "xiaoxingye_vpn"
+    private const val KEY_NODES = "nodes"
+    private const val KEY_SELECTED = "selected"
+    private const val KEY_SUB_URL = "sub_url"
+
+    fun loadNodes(ctx: android.content.Context): MutableList<Node> {
+        val prefs = ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_NODES, "[]") ?: "[]"
+        val list = mutableListOf<Node>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                list.add(Node.fromJson(arr.getJSONObject(i)))
+            }
+        } catch (e: Exception) {
+            // corrupted store: start empty
+        }
+        return list
+    }
+
+    fun saveNodes(ctx: android.content.Context, nodes: List<Node>) {
+        val arr = JSONArray()
+        for (n in nodes) arr.put(n.toJson())
+        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY_NODES, arr.toString()).apply()
+    }
+
+    fun loadSelected(ctx: android.content.Context): Int =
+        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+            .getInt(KEY_SELECTED, -1)
+
+    fun saveSelected(ctx: android.content.Context, index: Int) {
+        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+            .edit().putInt(KEY_SELECTED, index).apply()
+    }
+
+    fun loadSubUrl(ctx: android.content.Context): String =
+        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+            .getString(KEY_SUB_URL, "") ?: ""
+
+    fun saveSubUrl(ctx: android.content.Context, url: String) {
+        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY_SUB_URL, url).apply()
+    }
+}
