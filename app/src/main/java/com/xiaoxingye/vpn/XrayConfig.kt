@@ -139,6 +139,12 @@ object XrayConfig {
         pinnedCertSha256: String? = null,
         mode: Mode = Mode.RULE
     ): String {
+        // Gateway = the gVisor stack's interface addresses. They MUST
+        // equal the VpnService.Builder addresses (see XyVpnService):
+        // Android sources app packets from the Builder address, and
+        // replies are delivered locally only when that address is the
+        // stack's own. Android's DNS server is gateway+1
+        // (172.19.0.2 / fdfe:dcba:9876::2), hijacked by routing below.
         val tunInbound = JSONObject()
             .put("tag", "tun-in")
             .put("port", 0)
@@ -147,7 +153,10 @@ object XrayConfig {
                 "settings", JSONObject()
                     .put("name", "xray0")
                     .put("mtu", 1500)
-                    .put("gateway", JSONArray().put("10.0.0.1/30").put("fc00::1/126"))
+                    .put(
+                        "gateway",
+                        JSONArray().put("172.19.0.1/30").put("fdfe:dcba:9876::1/126")
+                    )
             )
             .put(
                 "sniffing", JSONObject()
@@ -282,6 +291,23 @@ object XrayConfig {
                 .put("inboundTag", JSONArray().put("dns-in"))
                 .put("outboundTag", defaultTag)
         )
+        // Android's DNS server is the TUN router address (gateway + 1);
+        // hijack it explicitly, then any other port-53 traffic apps aim
+        // at hardcoded resolvers.
+        rules.put(
+            JSONObject()
+                .put("type", "field")
+                .put(
+                    "inboundTag",
+                    JSONArray().put("tun-in").put("socks-in")
+                )
+                .put(
+                    "ip",
+                    JSONArray().put("172.19.0.2/32").put("fdfe:dcba:9876::2/128")
+                )
+                .put("port", "53")
+                .put("outboundTag", "dns-out")
+        )
         rules.put(
             JSONObject()
                 .put("type", "field")
@@ -350,6 +376,14 @@ object XrayConfig {
             servers.put(
                 JSONObject()
                     .put("address", "tcp+local://223.5.5.5:53")
+                    .put("domains", JSONArray().put("full:$host"))
+                    .put("skipFallback", true)
+            )
+            // Second domestic TCP bootstrap (DNSPod) so one resolver
+            // outage cannot strand the node domain unresolved.
+            servers.put(
+                JSONObject()
+                    .put("address", "tcp+local://119.29.29.29:53")
                     .put("domains", JSONArray().put("full:$host"))
                     .put("skipFallback", true)
             )

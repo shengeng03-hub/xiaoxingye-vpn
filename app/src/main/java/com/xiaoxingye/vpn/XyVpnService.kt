@@ -87,15 +87,24 @@ class XyVpnService : VpnService() {
                 // interrupted sleep is harmless here
             }
 
+            // TUN addressing follows the proven Xray/sing-box Android
+            // pattern: the Builder address equals the Xray TUN stack's
+            // gateway address (172.19.0.1/30, fdfe:dcba:9876::1/126), and
+            // the DNS server handed to Android is the next address
+            // (172.19.0.2 / fdfe:dcba:9876::2), which routing hijacks into
+            // the DNS module. v1.8 used Builder 10.0.0.2 with gateway
+            // 10.0.0.1: return packets then target a neighbor address the
+            // gVisor stack cannot resolve over the L3 TUN fd, blackholing
+            // app traffic while core-side dials (website test) still work.
             val builder = Builder()
                 .setSession("小星野VPN")
                 .setMtu(1500)
-                .addAddress("10.0.0.2", 30)
-                .addAddress("fc00::2", 126)
+                .addAddress("172.19.0.1", 30)
+                .addAddress("fdfe:dcba:9876::1", 126)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("8.8.8.8")
+                .addDnsServer("172.19.0.2")
+                .addDnsServer("fdfe:dcba:9876::2")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
                     builder.setMetered(false)

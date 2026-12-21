@@ -59,10 +59,11 @@ object Diag {
         val sb = StringBuilder()
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         sb.appendLine("小星野VPN 诊断报告 $ts")
-        sb.appendLine("App 版本：1.8")
+        sb.appendLine("App 版本：1.9")
         try {
             sb.appendLine("核心版本：${XyVpnService.coreVersion ?: safeVersion()}")
             sb.appendLine("连接模式：${XyVpnService.runningMode.label}")
+            sb.appendLine("TUN 地址：172.19.0.1/30 + fdfe:dcba:9876::1/126，DNS 172.19.0.2（网关同址模式）")
             sb.appendLine("服务状态：${XyVpnService.state}")
             sb.appendLine("核心运行中：${XyVpnService.coreIsRunning()}")
             sb.appendLine("当前节点：${XyVpnService.runningNodeName ?: "无"}")

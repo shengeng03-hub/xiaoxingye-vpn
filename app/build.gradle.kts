@@ -11,8 +11,8 @@ android {
         applicationId = "com.xiaoxingye.vpn"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
         ndk {
             // libv2ray.aar contains multiple ABIs; keep the common ones to limit APK size.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
