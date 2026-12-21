@@ -460,7 +460,7 @@ class MainActivity : Activity() {
     }
 
     private inner class NodeAdapter :
-        ArrayAdapter<Node>(this, android.R.layout.simple_list_item_2, nodes) {
+        ArrayAdapter<Node>(this, android.R.layout.simple_list_item_2, android.R.id.text1, nodes) {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val node = nodes.getOrNull(position)
