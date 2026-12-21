@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var tvStatus: TextView
     private lateinit var btnConnect: Button
     private lateinit var btnLatency: Button
+    private lateinit var btnSiteTest: Button
     private lateinit var listNodes: ListView
 
     private val nodes = mutableListOf<Node>()
@@ -44,6 +45,9 @@ class MainActivity : Activity() {
 
     @Volatile
     private var latencyTesting: Boolean = false
+
+    @Volatile
+    private var siteTesting: Boolean = false
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -59,6 +63,7 @@ class MainActivity : Activity() {
         tvStatus = findViewById(R.id.tvStatus)
         btnConnect = findViewById(R.id.btnConnect)
         btnLatency = findViewById(R.id.btnLatency)
+        btnSiteTest = findViewById(R.id.btnSiteTest)
         listNodes = findViewById(R.id.listNodes)
 
         nodes.addAll(Store.loadNodes(this))
@@ -94,6 +99,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnDelete).setOnClickListener { confirmDelete() }
         findViewById<Button>(R.id.btnClear).setOnClickListener { confirmClear() }
         btnLatency.setOnClickListener { startLatencyTest() }
+        btnSiteTest.setOnClickListener { startSiteTest() }
         findViewById<Button>(R.id.btnSortLatency).setOnClickListener {
             if (latencyTesting) {
                 toast("延迟测试中，测完会自动排序")
@@ -359,6 +365,122 @@ class MainActivity : Activity() {
             updateStatus()
         } catch (t: Throwable) {
             toast("添加节点失败：${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    // ---------- website connectivity test ----------
+
+    private fun startSiteTest() {
+        if (siteTesting) return
+        val node = nodes.getOrNull(selectedIndex)
+        if (node == null) {
+            toast("先选中一个节点再做网站测试")
+            return
+        }
+        val config = try {
+            XrayConfig.buildForMeasure(node)
+        } catch (t: Throwable) {
+            toast("生成测试配置失败：${t.message ?: t.javaClass.simpleName}")
+            return
+        }
+        siteTesting = true
+        val results = SiteTest.SITES.map { SiteTest.Result(it) }
+        btnSiteTest.isEnabled = false
+        btnSiteTest.text = "测试中 0/${results.size}"
+        try {
+            findViewById<View>(R.id.siteBox).visibility = View.VISIBLE
+            findViewById<TextView>(R.id.tvSiteTitle).text =
+                "网站连接测试（经节点「${node.name}」代理）"
+        } catch (t: Throwable) {
+            // result area is cosmetic; the test still runs
+        }
+        renderSiteResults(results)
+        toast("开始网站测试，经节点「${node.name}」真实请求各站点…")
+        thread(name = "site-test") {
+            try {
+                try {
+                    val assetDir = File(filesDir, "xray").apply { mkdirs() }
+                    libv2ray.Libv2ray.initCoreEnv(assetDir.absolutePath, "")
+                } catch (t: Throwable) {
+                    // core env may already be initialized by the VPN service
+                }
+                SiteTest.runAll(
+                    config,
+                    results,
+                    onUpdate = { done, all ->
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            try {
+                                btnSiteTest.text = "测试中 $done/$all"
+                                renderSiteResults(results)
+                            } catch (t: Throwable) {
+                                // UI update must never crash the test
+                            }
+                        }
+                    },
+                    onDone = {
+                        runOnUiThread {
+                            siteTesting = false
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            try {
+                                btnSiteTest.isEnabled = true
+                                btnSiteTest.text = "网站测试"
+                                renderSiteResults(results)
+                                val okCount = results.count { it.state == SiteTest.State.OK }
+                                val httpCount =
+                                    results.count { it.state == SiteTest.State.HTTP_STATUS }
+                                toast(
+                                    "网站测试完成：$okCount 个站点正常打开" +
+                                        if (httpCount > 0) "，$httpCount 个已连通但被站点拦截" else ""
+                                )
+                            } catch (t: Throwable) {
+                                toast("网站测试出错：${t.message ?: t.javaClass.simpleName}")
+                            }
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    siteTesting = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    btnSiteTest.isEnabled = true
+                    btnSiteTest.text = "网站测试"
+                    toast("网站测试失败：${t.message ?: t.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    private fun renderSiteResults(results: List<SiteTest.Result>) {
+        try {
+            val tv = findViewById<TextView>(R.id.tvSiteResults)
+            val sb = android.text.SpannableStringBuilder()
+            for ((i, r) in results.withIndex()) {
+                val (line, color) = when (r.state) {
+                    SiteTest.State.PENDING ->
+                        "${r.site.name}：测试中…" to 0xFF808090.toInt()
+                    SiteTest.State.OK ->
+                        "✓ ${r.site.name}：${r.ms} ms" to
+                            if (r.ms < 1000) 0xFF4CAF50.toInt() else 0xFFFFC107.toInt()
+                    SiteTest.State.HTTP_STATUS ->
+                        "⚠ ${r.site.name}：已连通，${r.detail}（站点拦截代理 IP 时常见）" to
+                            0xFFFFC107.toInt()
+                    SiteTest.State.TIMEOUT ->
+                        "✗ ${r.site.name}：超时" to 0xFFF44336.toInt()
+                    SiteTest.State.FAIL ->
+                        "✗ ${r.site.name}：失败 ${r.detail}" to 0xFFF44336.toInt()
+                }
+                val start = sb.length
+                sb.append(line)
+                sb.setSpan(
+                    ForegroundColorSpan(color), start, sb.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                if (i < results.size - 1) sb.append("\n")
+            }
+            tv.text = sb
+        } catch (t: Throwable) {
+            // rendering must never crash the app
         }
     }
 

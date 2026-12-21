@@ -91,4 +91,27 @@ object XrayConfig {
 
         return config.toString()
     }
+
+    /**
+     * Minimal config for Libv2ray.measureOutboundDelay: the core strips
+     * inbounds and keeps only Outbound/Dispatcher/Log apps, then dials the
+     * target URL through the first outbound. So: node outbound first
+     * (tag "proxy"), a freedom direct fallback, warning log. No inbounds,
+     * no routing rules needed.
+     */
+    fun buildForMeasure(node: Node): String {
+        val proxyOutbound = JSONObject(node.outboundJson)
+        val directOutbound = JSONObject()
+            .put("tag", "direct")
+            .put("protocol", "freedom")
+            .put("settings", JSONObject())
+        val config = JSONObject()
+            .put("log", JSONObject().put("loglevel", "warning"))
+            .put(
+                "outbounds", JSONArray()
+                    .put(proxyOutbound)
+                    .put(directOutbound)
+            )
+        return config.toString()
+    }
 }
