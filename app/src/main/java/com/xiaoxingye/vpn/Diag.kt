@@ -225,14 +225,15 @@ object Diag {
         return try {
             val start = System.nanoTime()
             val plain = socksConnect(null, domain, 443)
-            socket = SSLSocketFactory.getDefault()
-                .createSocket(plain, domain, 443, true)
-            socket.soTimeout = TIMEOUT_MS
-            (socket as javax.net.ssl.SSLSocket).startHandshake()
+            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(plain, domain, 443, true) as javax.net.ssl.SSLSocket
+            socket = ssl
+            ssl.soTimeout = TIMEOUT_MS
+            ssl.startHandshake()
             val req = "GET $path HTTP/1.1\r\nHost: $domain\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
-            socket.getOutputStream().flush()
-            val statusLine = readLine(socket)
+            ssl.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+            ssl.getOutputStream().flush()
+            val statusLine = readLine(ssl)
             val ms = (System.nanoTime() - start) / 1_000_000L
             val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: -1
             if (code in 200..399) {
