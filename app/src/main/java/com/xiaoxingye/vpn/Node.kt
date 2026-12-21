@@ -43,6 +43,7 @@ object Store {
     private const val KEY_NODES = "nodes"
     private const val KEY_SELECTED = "selected"
     private const val KEY_SUB_URL = "sub_url"
+    private const val KEY_MODE = "conn_mode"
 
     fun loadNodes(ctx: android.content.Context): MutableList<Node> {
         val prefs = ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
@@ -82,5 +83,16 @@ object Store {
     fun saveSubUrl(ctx: android.content.Context, url: String) {
         ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
             .edit().putString(KEY_SUB_URL, url).apply()
+    }
+
+    fun loadMode(ctx: android.content.Context): XrayConfig.Mode =
+        XrayConfig.Mode.fromPref(
+            ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+                .getString(KEY_MODE, XrayConfig.Mode.RULE.prefValue)
+        )
+
+    fun saveMode(ctx: android.content.Context, mode: XrayConfig.Mode) {
+        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
+            .edit().putString(KEY_MODE, mode.prefValue).apply()
     }
 }

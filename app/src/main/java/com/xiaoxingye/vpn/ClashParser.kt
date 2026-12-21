@@ -73,6 +73,17 @@ object ClashParser {
             }
 
             val cur = current ?: continue
+            // Block-style list item under a nested key (e.g. alpn: / - h2):
+            // append to that key comma-joined instead of dropping it.
+            if (isItem && indent > proxiesIndent + 2) {
+                val listKey = stack.lastOrNull()?.second ?: ""
+                val item = unquote(line.removePrefix("-").trim())
+                if (listKey.isNotEmpty() && item.isNotEmpty()) {
+                    val existing = cur[listKey]
+                    cur[listKey] = if (existing.isNullOrEmpty()) item else "$existing,$item"
+                }
+                continue
+            }
             putPair(cur, stack, indent, line)
         }
         return result
@@ -206,8 +217,12 @@ object ClashParser {
                     if (h2Host.isNotEmpty()) q.add("host=${enc(h2Host)}")
                 }
                 "httpupgrade", "xhttp" -> {
-                    val path = p["$network-opts.path"] ?: p["xhttp-opts.path"] ?: "/"
-                    val host = p["$network-opts.host"] ?: p["xhttp-opts.host"] ?: ""
+                    // Mihomo often carries httpupgrade/xhttp path+host in
+                    // ws-opts instead of dedicated opts blocks.
+                    val path = p["$network-opts.path"] ?: p["xhttp-opts.path"]
+                        ?: p["ws-opts.path"] ?: "/"
+                    val host = p["$network-opts.host"] ?: p["xhttp-opts.host"]
+                        ?: p["ws-opts.headers.Host"] ?: p["ws-opts.headers.host"] ?: ""
                     q.add("path=${enc(path)}")
                     if (host.isNotEmpty()) q.add("host=${enc(host)}")
                 }
@@ -216,6 +231,12 @@ object ClashParser {
             if (alpn.isNotEmpty()) q.add("alpn=${enc(alpn)}")
             if (fp.isNotEmpty()) q.add("fp=${enc(fp)}")
             if (skipVerify) q.add("allowInsecure=1")
+            // Clash "fingerprint" on trojan/ss/vless is the server cert
+            // SHA-256 (not the uTLS client-fingerprint): carry it as pcs.
+            val certFp = p["fingerprint"] ?: ""
+            if (certFp.isNotEmpty() && NodeParser.normalizePin(certFp) != null) {
+                q.add("pcs=${enc(certFp)}")
+            }
             return q
         }
 
@@ -280,13 +301,33 @@ object ClashParser {
             "ss" -> {
                 val cipher = p["cipher"] ?: return null
                 val password = p["password"] ?: return null
-                // ss with plugin (obfs/v2ray-plugin) needs plugin handling Xray
-                // ss outbound does not do here; skip rather than import broken.
-                if (!p["plugin"].isNullOrEmpty()) return null
                 val user = Base64.encodeToString(
                     "$cipher:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP
                 )
-                "ss://$user@${hostPort(server, port)}#${enc(name)}"
+                // Carry SIP003 plugin through as a link query; NodeParser
+                // converts v2ray-plugin to ws transport and skips obfs.
+                val pluginName = (p["plugin"] ?: "").lowercase()
+                val pluginQuery = when {
+                    pluginName.isEmpty() -> ""
+                    pluginName.contains("v2ray-plugin") -> {
+                        val parts = mutableListOf("v2ray-plugin", "mode=websocket")
+                        val ph = p["plugin-opts.host"] ?: ""
+                        val pp = p["plugin-opts.path"] ?: ""
+                        if (ph.isNotEmpty()) parts.add("host=$ph")
+                        if (pp.isNotEmpty()) parts.add("path=$pp")
+                        if (p["plugin-opts.tls"] == "true" || tls) parts.add("tls")
+                        "?plugin=${enc(parts.joinToString(";"))}"
+                    }
+                    pluginName.contains("obfs") -> {
+                        val mode = p["plugin-opts.mode"] ?: "http"
+                        val ph = p["plugin-opts.host"] ?: ""
+                        val parts = mutableListOf("obfs-local", "obfs=$mode")
+                        if (ph.isNotEmpty()) parts.add("obfs-host=$ph")
+                        "?plugin=${enc(parts.joinToString(";"))}"
+                    }
+                    else -> return null
+                }
+                "ss://$user@${hostPort(server, port)}$pluginQuery#${enc(name)}"
             }
             else -> null
         }
