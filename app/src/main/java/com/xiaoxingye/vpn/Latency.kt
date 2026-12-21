@@ -54,7 +54,8 @@ object Latency {
             socket = Socket()
             val start = System.nanoTime()
             socket.connect(InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS)
-            val elapsed = (System.nanoTime() - start) / 1_000_000L
+            // tenths of a millisecond, so the UI can show e.g. 128.4 ms
+            val elapsed = (System.nanoTime() - start) / 100_000L
             elapsed.toInt().coerceAtLeast(0)
         } catch (t: Throwable) {
             -1
@@ -69,7 +70,7 @@ object Latency {
 
     /**
      * Blocking: measure all [nodes] concurrently on a fixed thread pool,
-     * writing each result into node.latencyMs as it completes.
+     * writing each result into node.latencyTenthsMs as it completes.
      *
      * [onProgress] is invoked from pool threads after each node finishes
      * (done count, total, the node just measured); [onDone] is invoked once
@@ -97,9 +98,9 @@ object Latency {
             for (node in nodes) {
                 pool.execute {
                     try {
-                        node.latencyMs = measure(node.address, node.port)
+                        node.latencyTenthsMs = measure(node.address, node.port)
                     } catch (t: Throwable) {
-                        node.latencyMs = FAILED
+                        node.latencyTenthsMs = FAILED
                     } finally {
                         val d = done.incrementAndGet()
                         try {

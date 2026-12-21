@@ -376,7 +376,7 @@ class MainActivity : Activity() {
         btnLatency.isEnabled = false
         btnLatency.text = "测试中 0/$total"
         // reset so rows show 测试中… instead of stale values
-        for (n in snapshot) n.latencyMs = -1
+        for (n in snapshot) n.latencyTenthsMs = -1
         adapter.notifyDataSetChanged()
         toast("开始延迟测试（TCP 直连近似值）…")
         thread(name = "latency-test") {
@@ -408,11 +408,11 @@ class MainActivity : Activity() {
                                 btnLatency.isEnabled = true
                                 btnLatency.text = "延迟测试"
                                 sortByLatency()
-                                val ok = snapshot.filter { it.latencyMs >= 0 }
+                                val ok = snapshot.filter { it.latencyTenthsMs >= 0 }
                                 val failed = snapshot.size - ok.size
-                                val fastest = ok.minByOrNull { it.latencyMs }
+                                val fastest = ok.minByOrNull { it.latencyTenthsMs }
                                 val msg = if (fastest != null) {
-                                    "延迟测试完成：${ok.size} 个可用，最快 ${fastest.latencyMs} ms" +
+                                    "延迟测试完成：${ok.size} 个可用，最快 ${formatLatency(fastest.latencyTenthsMs)}" +
                                         "（${fastest.name}），$failed 个超时，已按延迟排序"
                                 } else {
                                     "延迟测试完成：全部超时（${snapshot.size} 个），请检查网络或节点"
@@ -443,8 +443,8 @@ class MainActivity : Activity() {
             nodes.sortWith(
                 compareBy { n: Node ->
                     when {
-                        n.latencyMs >= 0 -> n.latencyMs
-                        n.latencyMs == -1 -> Int.MAX_VALUE - 1
+                        n.latencyTenthsMs >= 0 -> n.latencyTenthsMs
+                        n.latencyTenthsMs == -1 -> Int.MAX_VALUE - 1
                         else -> Int.MAX_VALUE
                     }
                 }
@@ -467,17 +467,20 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Tenths of a millisecond -> "128.4 ms". */
+    private fun formatLatency(tenths: Int): String = "${tenths / 10}.${tenths % 10} ms"
+
     private fun latencyText(node: Node): String = when {
-        node.latencyMs >= 0 -> "${node.latencyMs} ms"
-        node.latencyMs == Latency.FAILED -> "超时"
+        node.latencyTenthsMs >= 0 -> formatLatency(node.latencyTenthsMs)
+        node.latencyTenthsMs == Latency.FAILED -> "超时"
         latencyTesting -> "测试中…"
         else -> "未测"
     }
 
     private fun latencyColor(node: Node): Int = when {
-        node.latencyMs in 0 until 200 -> 0xFF4CAF50.toInt()
-        node.latencyMs in 200 until 500 -> 0xFFFFC107.toInt()
-        node.latencyMs >= 500 -> 0xFFF44336.toInt()
+        node.latencyTenthsMs in 0 until 2000 -> 0xFF4CAF50.toInt()
+        node.latencyTenthsMs in 2000 until 5000 -> 0xFFFFC107.toInt()
+        node.latencyTenthsMs >= 5000 -> 0xFFF44336.toInt()
         else -> 0xFF808090.toInt()
     }
 
