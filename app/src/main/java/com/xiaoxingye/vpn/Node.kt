@@ -10,7 +10,9 @@ data class Node(
     val address: String,
     val port: Int,
     val rawLink: String,
-    val outboundJson: String
+    val outboundJson: String,
+    /** TCP latency in ms: -1 = not tested yet, -2 = timeout/failed, >= 0 = measured. */
+    var latencyMs: Int = -1
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("name", name)
@@ -19,6 +21,7 @@ data class Node(
         .put("port", port)
         .put("rawLink", rawLink)
         .put("outboundJson", outboundJson)
+        .put("latencyMs", latencyMs)
 
     companion object {
         fun fromJson(o: JSONObject): Node = Node(
@@ -27,7 +30,8 @@ data class Node(
             address = o.optString("address", ""),
             port = o.optInt("port", 0),
             rawLink = o.optString("rawLink", ""),
-            outboundJson = o.optString("outboundJson", "")
+            outboundJson = o.optString("outboundJson", ""),
+            latencyMs = o.optInt("latencyMs", -1)
         )
     }
 }

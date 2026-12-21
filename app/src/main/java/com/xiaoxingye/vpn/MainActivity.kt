@@ -11,6 +11,9 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -32,11 +35,15 @@ class MainActivity : Activity() {
 
     private lateinit var tvStatus: TextView
     private lateinit var btnConnect: Button
+    private lateinit var btnLatency: Button
     private lateinit var listNodes: ListView
 
     private val nodes = mutableListOf<Node>()
     private var selectedIndex: Int = -1
     private lateinit var adapter: NodeAdapter
+
+    @Volatile
+    private var latencyTesting: Boolean = false
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -51,6 +58,7 @@ class MainActivity : Activity() {
 
         tvStatus = findViewById(R.id.tvStatus)
         btnConnect = findViewById(R.id.btnConnect)
+        btnLatency = findViewById(R.id.btnLatency)
         listNodes = findViewById(R.id.listNodes)
 
         nodes.addAll(Store.loadNodes(this))
@@ -85,6 +93,17 @@ class MainActivity : Activity() {
         }
         findViewById<Button>(R.id.btnDelete).setOnClickListener { confirmDelete() }
         findViewById<Button>(R.id.btnClear).setOnClickListener { confirmClear() }
+        btnLatency.setOnClickListener { startLatencyTest() }
+        findViewById<Button>(R.id.btnSortLatency).setOnClickListener {
+            if (latencyTesting) {
+                toast("延迟测试中，测完会自动排序")
+            } else if (nodes.isEmpty()) {
+                toast("还没有节点")
+            } else {
+                sortByLatency()
+                toast("已按延迟排序")
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -343,6 +362,125 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- latency test ----------
+
+    private fun startLatencyTest() {
+        if (latencyTesting) return
+        if (nodes.isEmpty()) {
+            toast("还没有节点，先添加节点再测延迟")
+            return
+        }
+        latencyTesting = true
+        val snapshot = nodes.toList()
+        val total = snapshot.size
+        btnLatency.isEnabled = false
+        btnLatency.text = "测试中 0/$total"
+        // reset so rows show 测试中… instead of stale values
+        for (n in snapshot) n.latencyMs = -1
+        adapter.notifyDataSetChanged()
+        toast("开始延迟测试（TCP 直连近似值）…")
+        thread(name = "latency-test") {
+            try {
+                Latency.measureAll(
+                    snapshot,
+                    onProgress = { done, all, _ ->
+                        runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            try {
+                                btnLatency.text = "测试中 $done/$all"
+                                adapter.notifyDataSetChanged()
+                            } catch (t: Throwable) {
+                                // UI update must never crash the test
+                            }
+                        }
+                    },
+                    onDone = {
+                        // persist results even if the UI is gone
+                        try {
+                            Store.saveNodes(applicationContext, nodes)
+                        } catch (t: Throwable) {
+                            // ignore
+                        }
+                        runOnUiThread {
+                            latencyTesting = false
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            try {
+                                btnLatency.isEnabled = true
+                                btnLatency.text = "延迟测试"
+                                sortByLatency()
+                                val ok = snapshot.filter { it.latencyMs >= 0 }
+                                val failed = snapshot.size - ok.size
+                                val fastest = ok.minByOrNull { it.latencyMs }
+                                val msg = if (fastest != null) {
+                                    "延迟测试完成：${ok.size} 个可用，最快 ${fastest.latencyMs} ms" +
+                                        "（${fastest.name}），$failed 个超时，已按延迟排序"
+                                } else {
+                                    "延迟测试完成：全部超时（${snapshot.size} 个），请检查网络或节点"
+                                }
+                                toast(msg)
+                            } catch (t: Throwable) {
+                                toast("延迟测试出错：${t.message ?: t.javaClass.simpleName}")
+                            }
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    latencyTesting = false
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    btnLatency.isEnabled = true
+                    btnLatency.text = "延迟测试"
+                    toast("延迟测试失败：${t.message ?: t.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    /** Sort nodes by latency ascending; untested after measured, timeouts last. Keeps the selected node selected. */
+    private fun sortByLatency() {
+        try {
+            val selected = nodes.getOrNull(selectedIndex)
+            nodes.sortWith(
+                compareBy { n: Node ->
+                    when {
+                        n.latencyMs >= 0 -> n.latencyMs
+                        n.latencyMs == -1 -> Int.MAX_VALUE - 1
+                        else -> Int.MAX_VALUE
+                    }
+                }
+            )
+            selectedIndex = if (selected != null) {
+                nodes.indexOf(selected).let { if (it >= 0) it else 0 }
+            } else {
+                if (nodes.isEmpty()) -1 else 0
+            }
+            try {
+                Store.saveNodes(this, nodes)
+                Store.saveSelected(this, selectedIndex)
+            } catch (t: Throwable) {
+                toast("保存排序失败：${t.message ?: t.javaClass.simpleName}")
+            }
+            adapter.notifyDataSetChanged()
+            updateStatus()
+        } catch (t: Throwable) {
+            toast("排序失败：${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun latencyText(node: Node): String = when {
+        node.latencyMs >= 0 -> "${node.latencyMs} ms"
+        node.latencyMs == Latency.FAILED -> "超时"
+        latencyTesting -> "测试中…"
+        else -> "未测"
+    }
+
+    private fun latencyColor(node: Node): Int = when {
+        node.latencyMs in 0 until 200 -> 0xFF4CAF50.toInt()
+        node.latencyMs in 200 until 500 -> 0xFFFFC107.toInt()
+        node.latencyMs >= 500 -> 0xFFF44336.toInt()
+        else -> 0xFF808090.toInt()
+    }
+
     private fun confirmDelete() {
         val node = nodes.getOrNull(selectedIndex)
         if (node == null) {
@@ -472,7 +610,15 @@ class MainActivity : Activity() {
             title.text = mark + node.name
             title.setTextColor(0xFFFFFFFF.toInt())
             title.textSize = 16f
-            sub.text = "${node.protocol} · ${node.address}:${node.port}"
+            val base = "${node.protocol} · ${node.address}:${node.port} · "
+            val lat = latencyText(node)
+            val span = SpannableString(base + lat)
+            span.setSpan(
+                ForegroundColorSpan(latencyColor(node)),
+                base.length, base.length + lat.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            sub.text = span
             sub.setTextColor(0xFF9A9AB0.toInt())
             sub.textSize = 13f
             view.setBackgroundColor(

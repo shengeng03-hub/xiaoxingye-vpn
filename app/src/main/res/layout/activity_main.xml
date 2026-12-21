@@ -94,6 +94,28 @@
     </LinearLayout>
 
     <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnLatency"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="延迟测试" />
+
+        <Button
+            android:id="@+id/btnSortLatency"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:text="按延迟排序" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/crashBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -138,7 +160,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
-        android:text="节点列表（点选一个再连接）"
+        android:text="节点列表（点选一个再连接）· 延迟为 TCP 直连近似值"
         android:textColor="#B0B0C0"
         android:textSize="14sp" />
 
